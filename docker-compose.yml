@@ -1,0 +1,67 @@
+services:
+  app:
+    build: .
+    container_name: dadata_app
+    restart: unless-stopped
+    working_dir: /var/www
+    volumes:
+      - ./:/var/www
+    env_file:
+      - .env
+    environment:
+      DB_HOST: db
+      DB_PORT: "3306"
+      DB_DATABASE: dadata
+      DB_USERNAME: dadata_user
+      DB_PASSWORD: secret
+      REDIS_HOST: redis
+      CACHE_DRIVER: redis
+      SESSION_DRIVER: redis
+      QUEUE_CONNECTION: redis
+    depends_on:
+      - db
+      - redis
+    networks:
+      - dadata_net
+
+  nginx:
+    image: nginx:alpine
+    container_name: dadata_nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    volumes:
+      - ./:/var/www:ro
+      - ./docker/nginx/conf.d:/etc/nginx/conf.d:ro
+    depends_on:
+      - app
+    networks:
+      - dadata_net
+
+  db:
+    image: mysql:8.0
+    container_name: dadata_db
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: dadata
+      MYSQL_ROOT_PASSWORD: secret
+      MYSQL_USER: dadata_user
+      MYSQL_PASSWORD: secret
+    volumes:
+      - dbdata:/var/lib/mysql
+    networks:
+      - dadata_net
+
+  redis:
+    image: redis:alpine
+    container_name: dadata_redis
+    restart: unless-stopped
+    networks:
+      - dadata_net
+
+volumes:
+  dbdata:
+
+networks:
+  dadata_net:
+    driver: bridge

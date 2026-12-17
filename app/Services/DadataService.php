@@ -12,7 +12,7 @@ class DadataService
     private string $apiKey;
     private string $secretKey;
     private string $baseUrl = 'https://suggestions.dadata.ru/suggestions/api/4_1/rs';
-    private int $cacheTtl = 86400;
+    private int $cacheTtl = 600;
 
     public function __construct()
     {
@@ -23,34 +23,41 @@ class DadataService
     public function normalize(string $type, string $query): array
     {
         $hash = hash('sha256', $type . $query);
-        
+
         $cached = CacheEntry::where('request_type', $type)
             ->where('input_hash', $hash)
             ->where('expires_at', '>', now())
             ->first();
-        
+
         if ($cached) {
             $this->updateStats(true);
             return ['result' => $cached->normalized_output, 'from_cache' => true];
         }
-        
+
         $response = $this->callDadata($type, $query);
-        
-        if (!isset($response['error']) && !empty($response)) {
+
+        if (isset($response['error'])) {
+            $stale = CacheEntry::where('request_type', $type)
+                ->where('input_hash', $hash)
+                ->first();
+
+            if ($stale) {
+                $this->updateStats(true);
+                return ['result' => $stale->normalized_output, 'from_cache' => true, 'stale' => true];
+            }
+
+            $this->updateStats(false);
+            return ['result' => $response, 'from_cache' => false];
+        }
+
+        if (!empty($response)) {
             CacheEntry::updateOrCreate(
-                [
-                    'request_type' => $type,
-                    'input_hash' => $hash,
-                ],
-                [
-                    'normalized_output' => $response,
-                    'expires_at' => now()->addSeconds($this->cacheTtl),
-                ]
+                ['request_type' => $type, 'input_hash' => $hash],
+                ['normalized_output' => $response, 'expires_at' => now()->addSeconds($this->cacheTtl)]
             );
         }
-        
+
         $this->updateStats(false);
-        
         return ['result' => $response, 'from_cache' => false];
     }
 
@@ -69,14 +76,14 @@ class DadataService
                 'query' => $query,
                 'count' => 1,
             ]);
-            
+
             if ($response->successful()) {
                 return $response->json('suggestions')[0] ?? [];
             }
-            
+
             Log::error('DaData API error', ['status' => $response->status()]);
             return ['error' => 'API error'];
-            
+
         } catch (\Exception $e) {
             Log::error('DaData exception', ['message' => $e->getMessage()]);
             return ['error' => 'Service unavailable'];
@@ -90,7 +97,7 @@ class DadataService
             ['stat_date' => $today],
             ['total_requests' => 0, 'cache_hits' => 0, 'da_data_calls' => 0]
         );
-        
+
         $stat->increment('total_requests');
         if ($fromCache) {
             $stat->increment('cache_hits');
